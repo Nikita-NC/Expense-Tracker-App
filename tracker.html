@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense Tracker</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #4f46e5;
+      --edit-bg: #eef2ff;
+      --edit-text: #4338ca;
+      --edit-hover: #e0e7ff;
+      --danger-bg: #fef2f2;
+      --danger-text: #dc2626;
+      --danger-hover: #fee2e2;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 36px 16px;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .topbar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 { font-size: 1.45rem; }
+    .nav { display: flex; gap: 8px; }
+    .btn {
+      text-decoration: none;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+    }
+    .btn.secondary {
+      background: #f8fafc;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 24px;
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-head h2 { font-size: 1.1rem; }
+    .head-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .slider {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+    }
+    .slider-btn {
+      width: 30px;
+      height: 28px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .slider-btn:hover:not(:disabled) { background: #e2e8f0; }
+    .slider-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .slider-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      padding: 0 6px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .total { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.92rem;
+    }
+    .row-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: 1;
+      min-width: 0;
+      gap: 12px;
+    }
+    .row-item {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .actions {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .btn-edit, .btn-delete {
+      padding: 5px 11px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-edit {
+      background: var(--edit-bg);
+      color: var(--edit-text);
+    }
+    .btn-edit:hover { background: var(--edit-hover); }
+    .btn-delete {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    .btn-delete:hover { background: var(--danger-hover); }
+    .muted { color: var(--muted); font-size: 0.86rem; }
+    .box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 10px;
+      background: #f8fafc;
+    }
+    .box.today { border-color: var(--primary); background: #eef2ff; }
+    .box-head {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    #msg {
+      min-height: 20px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: var(--danger-text);
+      text-align: center;
+    }
+
+    /* Edit Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2);
+    }
+    .modal h3 { font-size: 1.1rem; margin-bottom: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+    .field input {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.95rem;
+      background: #f8fafc;
+      outline: none;
+    }
+    .field input:focus {
+      background: #fff;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Expense Tracker</h1>
+      <nav class="nav">
+        <a class="btn secondary" href="/">+ Add Today</a>
+        <a class="btn secondary" href="/dashboard">Dashboard</a>
+      </nav>
+    </header>
+
+    <p id="msg"></p>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Today (<span id="day-date"></span>)</h2>
+        <div class="head-right">
+          <span class="total" id="day-total">0.00</span>
+        </div>
+      </div>
+      <div id="day-list"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Week (Sun – Sat)</h2>
+        <div class="head-right">
+          <div class="slider">
+            <button class="slider-btn" type="button" onclick="slideWeek(-1)" title="Previous week">&lsaquo;</button>
+            <span class="slider-label" id="week-range"></span>
+            <button class="slider-btn" id="week-next" type="button" onclick="slideWeek(1)" title="Next week">&rsaquo;</button>
+          </div>
+          <span class="total" id="week-total">0.00</span>
+        </div>
+      </div>
+      <div id="week-days"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Month (<span id="month-label"></span>)</h2>
+        <div class="head-right">
+          <div class="slider">
+            <button class="slider-btn" type="button" onclick="slideMonth(-1)" title="Previous month">&lsaquo;</button>
+            <span class="slider-label" id="month-tag">Current</span>
+            <button class="slider-btn" id="month-next" type="button" onclick="slideMonth(1)" title="Next month">&rsaquo;</button>
+          </div>
+          <span class="total" id="month-total">0.00</span>
+        </div>
+      </div>
+      <div id="month-weeks"></div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="edit-modal" aria-hidden="true">
+    <div class="modal">
+      <h3>Edit Expense</h3>
+      <div class="field">
+        <label for="edit-item">Expense name</label>
+        <input id="edit-item" type="text">
+      </div>
+      <div class="field">
+        <label for="edit-amount">Amount</label>
+        <input id="edit-amount" type="number" step="0.01" min="0.01" max="1000000">
+      </div>
+      <div class="modal-actions">
+        <button class="btn secondary" type="button" onclick="closeEditModal()">Cancel</button>
+        <button class="btn" type="button" onclick="saveEdit()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const fmt = n => Number(n || 0).toFixed(2);
+    let trackerCache = null;
+    let editingId = null;
+    let weekOffset = 0;
+    let monthOffset = 0;
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function renderItems(items) {
+      if (!items || !items.length) {
+        return `<p class="muted">No expenses</p>`;
+      }
+      return `<ul class="list">${items.map(i => `
+        <li class="row">
+          <div class="row-main">
+            <span class="row-item">${escapeHtml(i.item)}</span>
+            <strong>${fmt(i.amount)}</strong>
+          </div>
+          <div class="actions">
+            <button class="btn-edit" onclick="editExpense(${i.id})">Edit</button>
+            <button class="btn-delete" onclick="deleteExpense(${i.id})">Delete</button>
+          </div>
+        </li>
+      `).join("")}</ul>`;
+    }
+
+    function slideWeek(delta) {
+      weekOffset = Math.min(0, weekOffset + delta);
+      loadTracker();
+    }
+
+    function slideMonth(delta) {
+      monthOffset = Math.min(0, monthOffset + delta);
+      loadTracker();
+    }
+
+    function findExpenseById(id) {
+      if (!trackerCache) return null;
+      const pools = [
+        ...(trackerCache.day?.items || []),
+        ...(trackerCache.week?.days || []).flatMap(d => d.items || []),
+        ...(trackerCache.month?.weeks || []).flatMap(w => w.items || []),
+      ];
+      return pools.find(x => String(x.id) === String(id)) || null;
+    }
+
+    function editExpense(id) {
+      const current = findExpenseById(id);
+      if (!current) return;
+      editingId = id;
+      $("edit-item").value = current.item;
+      $("edit-amount").value = current.amount;
+      $("edit-modal").classList.add("open");
+      $("edit-modal").setAttribute("aria-hidden", "false");
+      $("edit-item").focus();
+    }
+
+    function closeEditModal() {
+      editingId = null;
+      $("edit-modal").classList.remove("open");
+      $("edit-modal").setAttribute("aria-hidden", "true");
+    }
+
+    async function saveEdit() {
+      if (editingId === null) return;
+      const item = $("edit-item").value.trim();
+      const amount = Number($("edit-amount").value);
+
+      if (!item || !Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
+        $("msg").textContent = "Item must be non-empty and amount between 0 and 1000000.";
+        return;
+      }
+
+      const res = await fetch("/expenses/" + editingId, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item, amount })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        $("msg").textContent = data.error || "Failed to update expense.";
+        return;
+      }
+      $("msg").textContent = "";
+      closeEditModal();
+      loadTracker();
+    }
+
+    async function deleteExpense(id) {
+      const res = await fetch("/expenses/" + id, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        $("msg").textContent = data.error || "Failed to delete expense.";
+        return;
+      }
+      $("msg").textContent = "";
+      loadTracker();
+    }
+
+    $("edit-modal").addEventListener("click", e => {
+      if (e.target === $("edit-modal")) closeEditModal();
+    });
+
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && editingId !== null) closeEditModal();
+      if (e.key === "Enter" && editingId !== null && $("edit-modal").classList.contains("open")) {
+        e.preventDefault();
+        saveEdit();
+      }
+    });
+
+    async function loadTracker() {
+      const params = new URLSearchParams({
+        week_offset: String(weekOffset),
+        month_offset: String(monthOffset),
+      });
+      const res = await fetch("/expenses/tracker?" + params.toString());
+      const data = await res.json();
+      if (!res.ok) {
+        $("msg").textContent = data.error || "Failed to load tracker.";
+        return;
+      }
+      trackerCache = data;
+
+      $("day-date").textContent = data.day.date;
+      $("day-total").textContent = fmt(data.day.total);
+      $("day-list").innerHTML = renderItems(data.day.items);
+
+      weekOffset = data.week.offset;
+      $("week-range").textContent = `${data.week.start} – ${data.week.end}`;
+      $("week-next").disabled = !data.week.has_next;
+      $("week-total").textContent = fmt(data.week.total);
+      $("week-days").innerHTML = data.week.days.map(d => `
+        <div class="box ${d.is_today ? "today" : ""}">
+          <div class="box-head">
+            <span>${d.label} (${d.date})${d.is_today ? " — Today" : ""}</span>
+            <span>${fmt(d.total)}</span>
+          </div>
+          ${renderItems(d.items)}
+        </div>
+      `).join("");
+
+      monthOffset = data.month.offset;
+      $("month-label").textContent = data.month.month;
+      $("month-tag").textContent = monthOffset === 0 ? "Current" : `${Math.abs(monthOffset)}m ago`;
+      $("month-next").disabled = !data.month.has_next;
+      $("month-total").textContent = fmt(data.month.total);
+      $("month-weeks").innerHTML = data.month.weeks.map(w => `
+        <div class="box">
+          <div class="box-head">
+            <span>Week ${w.week} (${w.start} to ${w.end})</span>
+            <span>${fmt(w.total)} (${w.count} items)</span>
+          </div>
+          ${renderItems(w.items)}
+        </div>
+      `).join("");
+    }
+
+    loadTracker();
+  </script>
+</body>
+</html>
