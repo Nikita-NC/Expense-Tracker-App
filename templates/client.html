@@ -13,6 +13,8 @@
       --border: #e2e8f0;
       --primary: #4f46e5;
       --primary-hover: #4338ca;
+      --danger: #dc2626;
+      --success: #047857;
       --radius: 10px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -40,7 +42,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
     }
     h1 { font-size: 1.45rem; font-weight: 700; }
     .nav { display: flex; gap: 8px; }
@@ -58,15 +60,11 @@
       color: var(--text);
       border: 1px solid var(--border);
     }
-    .today-pill {
-      display: inline-block;
-      font-size: 0.85rem;
+    .today-note {
+      font-size: 0.88rem;
       color: var(--muted);
-      background: #f8fafc;
-      border: 1px solid var(--border);
-      padding: 6px 12px;
-      border-radius: 999px;
       margin-bottom: 18px;
+      line-height: 1.45;
     }
     .form-row {
       display: grid;
@@ -100,8 +98,12 @@
     #msg {
       margin-top: 14px;
       font-size: 0.9rem;
-      color: var(--muted);
+      font-weight: 500;
+      color: var(--danger);
       min-height: 20px;
+    }
+    #msg.ok {
+      color: var(--success);
     }
   </style>
 </head>
@@ -115,7 +117,9 @@
       </nav>
     </div>
 
-    <div class="today-pill" id="today-label">Logging for today only</div>
+    <p class="today-note" id="today-label">
+      Entries are recorded for today only, so past or future dates cannot be selected.
+    </p>
 
     <div class="form-row">
       <input id="item" placeholder="Expense item">
@@ -133,13 +137,20 @@
     const fmt = now.toLocaleDateString(undefined, {
       weekday: "long", year: "numeric", month: "short", day: "numeric"
     });
-    $("today-label").textContent = "Today only: " + fmt + " (past/future dates disabled)";
+    $("today-label").textContent =
+      `Kindly note: entries are for today (${fmt}) only; past and future dates are not available.`;
+
+    function setMessage(text, isOk = false) {
+      const el = $("msg");
+      el.textContent = text;
+      el.classList.toggle("ok", isOk);
+    }
 
     async function add() {
       const item = $("item").value.trim();
       const amount = Number($("amount").value);
       if (!item || !Number.isFinite(amount) || amount <= 0) {
-        $("msg").textContent = "Enter a valid item and positive amount.";
+        setMessage("Please enter an expense name and an amount greater than zero.");
         return;
       }
       const res = await fetch("/expenses", {
@@ -149,12 +160,12 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        $("msg").textContent = data.error || "Could not save expense.";
+        setMessage(data.error || "Sorry, we could not save your expense.");
         return;
       }
       $("item").value = "";
       $("amount").value = "";
-      $("msg").textContent = `Saved "${data.item}" (${Number(data.amount).toFixed(2)}) for today.`;
+      setMessage(`Saved "${data.item}" (${Number(data.amount).toFixed(2)}) for today.`, true);
     }
   </script>
 </body>

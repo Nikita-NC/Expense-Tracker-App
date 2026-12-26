@@ -4,7 +4,7 @@ import logging
 import sqlite3
 import time
 from datetime import date, datetime, timedelta
-from flask import Flask, g, request, send_file
+from flask import Flask, g, request, render_template
 
 app = Flask(__name__)
 
@@ -265,12 +265,12 @@ app.register_blueprint(dashboard)
 
 @app.route("/tracker")
 def tracker_page():
-    return send_file("tracker.html")
+    return render_template("tracker.html")
 
 
 @app.route("/")
 def home():
-    return send_file("client.html")
+    return render_template("client.html")
 
 
 if __name__ == "__main__":
