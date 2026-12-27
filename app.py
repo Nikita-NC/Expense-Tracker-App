@@ -1,22 +1,26 @@
 import calendar
+import csv
+import io
 import json
 import logging
 import os
 import sqlite3
+import time
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+
+import boto3
 import pymysql
 import pymysql.cursors
-import time
-import csv
-import io
-from datetime import date, datetime, timedelta
-from flask import Flask, g, request, render_template
-from collections import defaultdict
-from flask import Flask, Response, g, request, send_file
+from flask import Flask, Response, g, render_template, request, send_file
 
 app = Flask(__name__)
 
 DB_PATH = "data/expenses.db"
 DB_HOST = os.environ.get("DB_HOST")
+S3_BUCKET = os.environ.get("S3_BUCKET")
+s3_client = boto3.client("s3") if S3_BUCKET else None
+
 
 def run(sql, values=()):
     if DB_HOST:
@@ -28,13 +32,24 @@ def run(sql, values=()):
             cursorclass=pymysql.cursors.DictCursor,
             autocommit=True,
         )
-        # Convert SQLite '?' placeholders to MySQL '%s' placeholders
         mysql_sql = sql.replace("?", "%s")
         try:
             with con.cursor() as cur:
                 cur.execute(mysql_sql, values)
-                rows = cur.fetchall() if cur.description else []
-            return list(rows)
+                if cur.description:
+                    rows = list(cur.fetchall())
+                elif mysql_sql.strip().upper().startswith("INSERT") and cur.lastrowid:
+                    cur.execute(
+                        "SELECT id, item, amount, created_at FROM expenses WHERE id = %s",
+                        (cur.lastrowid,),
+                    )
+                    rows = list(cur.fetchall())
+                else:
+                    rows = []
+            for r in rows:
+                if "created_at" in r and r["created_at"] is not None:
+                    r["created_at"] = str(r["created_at"])
+            return rows
         finally:
             con.close()
     else:
@@ -46,6 +61,7 @@ def run(sql, values=()):
             rows = [dict(r) for r in cur.fetchall()]
         con.close()
         return rows
+
 
 def init_db():
     if DB_HOST:
@@ -76,6 +92,7 @@ def init_db():
             run(
                 "UPDATE expenses SET created_at = datetime('now', 'localtime') WHERE created_at IS NULL"
             )
+
 
 init_db()
 
@@ -121,7 +138,7 @@ def list_expenses():
     if period == "day":
         d = today.isoformat()
         return run(
-            "SELECT id, item, amount, created_at FROM expenses WHERE date(created_at) = ? ORDER BY id DESC",
+            "SELECT id, item, amount, created_at FROM expenses WHERE DATE(created_at) = ? ORDER BY id DESC",
             (d,),
         )
     return run("SELECT id, item, amount, created_at FROM expenses ORDER BY id DESC")
@@ -135,12 +152,17 @@ def add_expense():
         return {"error": error}, 400
     item = data["item"].strip()
     amount = float(data["amount"])
-    # Server always assigns today's local timestamp so clients cannot set past/future dates
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    row = run(
-        "INSERT INTO expenses (item, amount, created_at) VALUES (?, ?, ?) RETURNING id, item, amount, created_at",
-        (item, amount, now_str),
-    )[0]
+    if DB_HOST:
+        row = run(
+            "INSERT INTO expenses (item, amount, created_at) VALUES (?, ?, ?)",
+            (item, amount, now_str),
+        )[0]
+    else:
+        row = run(
+            "INSERT INTO expenses (item, amount, created_at) VALUES (?, ?, ?) RETURNING id, item, amount, created_at",
+            (item, amount, now_str),
+        )[0]
     return row, 201
 
 
@@ -177,7 +199,6 @@ def tracker_data():
     week_offset = request.args.get("week_offset", 0, type=int)
     month_offset = request.args.get("month_offset", 0, type=int)
 
-    # Prevent sliding into future weeks/months
     week_offset = min(0, week_offset)
     month_offset = min(0, month_offset)
 
@@ -188,12 +209,10 @@ def tracker_data():
         d_str = (r["created_at"] or "")[:10]
         by_date.setdefault(d_str, []).append(r)
 
-    # 1. Day: today's expenses
     today_str = today.isoformat()
     day_items = by_date.get(today_str, [])
     day_total = round(sum(x["amount"] for x in day_items), 2)
 
-    # 2. Week: Sunday -> Saturday with week_offset (0 = current, -1 = previous)
     days_since_sun = (today.weekday() + 1) % 7
     current_week_start = today - timedelta(days=days_since_sun)
     week_start = current_week_start + timedelta(weeks=week_offset)
@@ -214,7 +233,6 @@ def tracker_data():
             "items": items,
         })
 
-    # 3. Month: week-by-week breakdown with month_offset (0 = current, -1 = previous)
     month_index = (today.year * 12 + (today.month - 1)) + month_offset
     year, month = divmod(month_index, 12)
     month += 1
@@ -269,6 +287,7 @@ def tracker_data():
     }
 
 
+os.makedirs("data", exist_ok=True)
 logger = logging.getLogger("expenses")
 logger.setLevel(logging.INFO)
 logger.addHandler(logging.FileHandler("data/app.log"))
@@ -328,7 +347,6 @@ def build_simple_pdf(lines):
     ]
 
     objects = []
-    # Object 1: Catalog, Object 2: Pages
     objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
     page_obj_ids = []
     content_objs = []
@@ -373,7 +391,6 @@ def build_simple_pdf(lines):
     )
 
     all_objs = [objects[0], pages_obj, objects[1]] + objects[2:] + content_objs
-    # Keep deterministic order by object number
     obj_map = {}
     for blob in all_objs:
         obj_num = int(blob.split(b" ", 1)[0])
@@ -520,11 +537,25 @@ def download_report():
 
     pdf_bytes = build_simple_pdf(lines)
     filename = f"expense-report-{year:04d}-{month:02d}.pdf"
+
+    # Backup generated PDF report to S3 when running on AWS
+    if s3_client and S3_BUCKET:
+        try:
+            s3_client.put_object(
+                Bucket=S3_BUCKET,
+                Key=f"reports/{filename}",
+                Body=pdf_bytes,
+                ContentType="application/pdf",
+            )
+        except Exception as exc:
+            logger.warning(f"S3 backup failed: {exc}")
+
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+
 if __name__ == "__main__":
-    app.run(port=5000)
+    app.run(host="0.0.0.0", port=5000)

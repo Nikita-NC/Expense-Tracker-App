@@ -2,6 +2,8 @@ import json
 import os
 import sqlite3
 from collections import Counter
+
+import pymysql
 from flask import Blueprint, render_template, request
 
 dashboard = Blueprint("dashboard", __name__)
@@ -11,13 +13,30 @@ LOG_PATH = "data/app.log"
 
 
 def check_health():
-    try:
-        con = sqlite3.connect(DB_PATH)
-        con.execute("SELECT 1 FROM expenses LIMIT 1")
-        con.close()
-        return True, "Database reachable and queryable"
-    except sqlite3.Error as exc:
-        return False, str(exc)
+    db_host = os.environ.get("DB_HOST")
+    if db_host:
+        try:
+            con = pymysql.connect(
+                host=db_host,
+                user=os.environ.get("DB_USER", "admin"),
+                password=os.environ.get("DB_PASS", "ExpensePass123!"),
+                database=os.environ.get("DB_NAME", "expensedb"),
+                connect_timeout=5,
+            )
+            with con.cursor() as cur:
+                cur.execute("SELECT 1 FROM expenses LIMIT 1")
+            con.close()
+            return True, "RDS MySQL database reachable and queryable"
+        except Exception as exc:
+            return False, str(exc)
+    else:
+        try:
+            con = sqlite3.connect(DB_PATH)
+            con.execute("SELECT 1 FROM expenses LIMIT 1")
+            con.close()
+            return True, "SQLite database reachable and queryable"
+        except sqlite3.Error as exc:
+            return False, str(exc)
 
 
 @dashboard.route("/health")
