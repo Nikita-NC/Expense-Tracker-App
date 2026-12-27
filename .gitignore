@@ -4,5 +4,9 @@ expenses.db-wal
 expenses.db-shm
 __pycache__/
 *.py[cod]
-.env
+env/
+data/
 *.log
+*.tfstate*
+.terraform/
+*.pem
