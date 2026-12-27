@@ -19,7 +19,7 @@ def check_health():
             con = pymysql.connect(
                 host=db_host,
                 user=os.environ.get("DB_USER", "admin"),
-                password=os.environ.get("DB_PASS", "expense12345"),
+                password=os.environ.get("DB_PASS", ""),
                 database=os.environ.get("DB_NAME", "expensedb"),
                 connect_timeout=5,
             )
