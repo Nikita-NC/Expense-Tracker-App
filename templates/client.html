@@ -138,7 +138,7 @@
       weekday: "long", year: "numeric", month: "short", day: "numeric"
     });
     $("today-label").textContent =
-      `Kindly note: entries are for today (${fmt}) only; past and future dates are not available.`;
+      `entries are for today (${fmt}) only`;
 
     function setMessage(text, isOk = false) {
       const el = $("msg");

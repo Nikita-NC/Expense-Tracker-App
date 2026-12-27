@@ -49,27 +49,18 @@
     .btn {
       text-decoration: none;
       padding: 8px 14px;
-      border-radius: 10px;
+      border-radius: var(--radius);
+      border-style: hidden;
       font-size: 0.88rem;
       font-weight: 600;
-      background: var(--primary);
-      color: #fff;
-      border: none;
+      background: #eef2ff;
+      color: #4338ca;
       cursor: pointer;
     }
     .btn.secondary {
       background: #f8fafc;
       color: var(--text);
       border: 1px solid var(--border);
-    }
-    .btn-link {
-      text-decoration: none;
-      padding: 8px 14px;
-      border-radius: var(--radius);
-      font-size: 0.88rem;
-      font-weight: 600;
-      background: #eef2ff;
-      color: #4338ca;
     }
     .section {
       background: var(--surface);
@@ -237,6 +228,7 @@
       font-weight: 500;
       color: var(--danger-text);
     }
+
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   </style>
 </head>
@@ -245,7 +237,8 @@
     <header class="topbar">
       <h1>Expense Tracker</h1>
       <nav class="nav">
-        <a class="btn-link" href="/">Home</a>
+        <button class="btn" type="button" onclick="downloadReport()">Download Report</button>
+        <a class="btn secondary" href="/">Add Today</a>
         <a class="btn secondary" href="/dashboard">Dashboard</a>
       </nav>
     </header>
@@ -479,6 +472,14 @@
     }
 
     loadTracker();
+
+    function downloadReport() {
+      const params = new URLSearchParams({
+        week_offset: String(weekOffset),
+        month_offset: String(monthOffset),
+      });
+      window.location.href = "/expenses/report?" + params.toString();
+    }
   </script>
 </body>
 </html>

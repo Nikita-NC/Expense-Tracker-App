@@ -3,8 +3,12 @@ import json
 import logging
 import sqlite3
 import time
+import csv
+import io
 from datetime import date, datetime, timedelta
 from flask import Flask, g, request, render_template
+from collections import defaultdict
+from flask import Flask, Response, g, request, send_file
 
 app = Flask(__name__)
 
@@ -272,6 +276,222 @@ def tracker_page():
 def home():
     return render_template("client.html")
 
+
+def build_simple_pdf(lines):
+    """Build a valid multi-page A4 PDF from plain text lines with zero dependencies."""
+    page_width, page_height = 595, 842
+    margin_x = 42
+    top_y = 795
+    line_height = 14
+    max_lines_per_page = int((top_y - 48) / line_height)
+
+    def pdf_escape(text):
+        ascii_text = text.encode("latin-1", "replace").decode("latin-1")
+        return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    pages_lines = [
+        lines[i : i + max_lines_per_page]
+        for i in range(0, max(len(lines), 1), max_lines_per_page)
+    ]
+
+    objects = []
+    # Object 1: Catalog, Object 2: Pages
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    page_obj_ids = []
+    content_objs = []
+    next_id = 3
+
+    font_id = next_id
+    next_id += 1
+    objects.append(
+        f"{font_id} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".encode("latin-1")
+    )
+
+    for page_num, chunk in enumerate(pages_lines, start=1):
+        content_id = next_id
+        page_id = next_id + 1
+        next_id += 2
+        page_obj_ids.append(page_id)
+
+        ops = ["BT", f"/F1 10 Tf", f"{margin_x} {top_y} Td", f"{line_height} TL"]
+        ops.append(f"(Page {page_num} of {len(pages_lines)}) Tj")
+        ops.append("T*")
+        for line in chunk:
+            ops.append(f"({pdf_escape(line)}) Tj")
+            ops.append("T*")
+        ops.append("ET")
+        stream_bytes = "\n".join(ops).encode("latin-1")
+
+        content_objs.append(
+            f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
+            + stream_bytes
+            + b"\nendstream\nendobj\n"
+        )
+        objects.append(
+            f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R "
+            f"/MediaBox [0 0 {page_width} {page_height}] "
+            f"/Resources << /Font << /F1 {font_id} 0 R >> >> "
+            f"/Contents {content_id} 0 R >>\nendobj\n".encode("latin-1")
+        )
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    pages_obj = (
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(page_obj_ids)} >>\nendobj\n".encode("latin-1")
+    )
+
+    all_objs = [objects[0], pages_obj, objects[1]] + objects[2:] + content_objs
+    # Keep deterministic order by object number
+    obj_map = {}
+    for blob in all_objs:
+        obj_num = int(blob.split(b" ", 1)[0])
+        obj_map[obj_num] = blob
+
+    ordered_ids = sorted(obj_map.keys())
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for oid in ordered_ids:
+        offsets.append(len(out))
+        out.extend(obj_map[oid])
+
+    xref_start = len(out)
+    out.extend(f"xref\n0 {len(ordered_ids) + 1}\n".encode("latin-1"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+
+    out.extend(
+        f"trailer\n<< /Size {len(ordered_ids) + 1} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF\n".encode("latin-1")
+    )
+    return bytes(out)
+
+
+@app.route("/expenses/report")
+def download_report():
+    today = today_local()
+    week_offset = min(0, request.args.get("week_offset", 0, type=int))
+    month_offset = min(0, request.args.get("month_offset", 0, type=int))
+
+    rows = run(
+        "SELECT id, item, amount, created_at FROM expenses ORDER BY created_at ASC, id ASC"
+    )
+
+    by_date = defaultdict(list)
+    for r in rows:
+        d_str = (r["created_at"] or "")[:10]
+        by_date[d_str].append(r)
+
+    def week_bounds(offset):
+        days_since_sun = (today.weekday() + 1) % 7
+        start = (today - timedelta(days=days_since_sun)) + timedelta(weeks=offset)
+        end = start + timedelta(days=6)
+        return start, end
+
+    def sum_range(start_d, end_d):
+        total = 0.0
+        items = []
+        d = start_d
+        while d <= end_d:
+            day_items = by_date.get(d.isoformat(), [])
+            items.extend(day_items)
+            total += sum(x["amount"] for x in day_items)
+            d += timedelta(days=1)
+        return round(total, 2), items
+
+    month_index = (today.year * 12 + (today.month - 1)) + month_offset
+    year, month = divmod(month_index, 12)
+    month += 1
+    _, num_days = calendar.monthrange(year, month)
+    m_start, m_end = date(year, month, 1), date(year, month, num_days)
+    month_total, month_items = sum_range(m_start, m_end)
+
+    sel_w_start, sel_w_end = week_bounds(week_offset)
+    sel_w_total, _ = sum_range(sel_w_start, sel_w_end)
+
+    last_w_start, last_w_end = week_bounds(week_offset - 1)
+    last_w_total, _ = sum_range(last_w_start, last_w_end)
+
+    today_items = by_date.get(today.isoformat(), [])
+    today_total = round(sum(x["amount"] for x in today_items), 2)
+
+    week_totals = []
+    if month_items:
+        highest_purchase = max(month_items, key=lambda x: x["amount"])
+        lowest_purchase = min(month_items, key=lambda x: x["amount"])
+
+        spend_by_item = defaultdict(float)
+        spend_by_day = defaultdict(float)
+        for x in month_items:
+            spend_by_item[x["item"].strip().lower()] += x["amount"]
+            spend_by_day[(x["created_at"] or "")[:10]] += x["amount"]
+
+        top_item_name, top_item_total = max(spend_by_item.items(), key=lambda kv: kv[1])
+        top_day_date, top_day_total = max(spend_by_day.items(), key=lambda kv: kv[1])
+
+        w_num = 1
+        cur = m_start
+        while cur <= m_end:
+            days_to_sat = (5 - cur.weekday()) % 7
+            seg_end = min(m_end, cur + timedelta(days=days_to_sat))
+            w_tot, _ = sum_range(cur, seg_end)
+            week_totals.append((f"Week {w_num} ({cur.isoformat()} to {seg_end.isoformat()})", w_tot))
+            w_num += 1
+            cur = seg_end + timedelta(days=1)
+
+        top_week_label, top_week_total = max(week_totals, key=lambda kv: kv[1])
+        top_item_label = f"{top_item_name.title()} (Rs {top_item_total:.2f})"
+        high_label = f"{highest_purchase['item']} - Rs {highest_purchase['amount']:.2f} ({highest_purchase['created_at'][:10]})"
+        low_label = f"{lowest_purchase['item']} - Rs {lowest_purchase['amount']:.2f} ({lowest_purchase['created_at'][:10]})"
+        top_day_label = f"{top_day_date} (Rs {top_day_total:.2f})"
+        top_week_summary = f"{top_week_label} - Rs {top_week_total:.2f}"
+    else:
+        top_item_label = high_label = low_label = top_day_label = top_week_summary = "N/A"
+
+    lines = [
+        "EXPENSE TRACKER INSIGHTS REPORT",
+        f"Generated on: {today.isoformat()} | Month: {year:04d}-{month:02d}",
+        f"Selected Week: {sel_w_start.isoformat()} to {sel_w_end.isoformat()}",
+        "------------------------------------------------------------",
+        "SUMMARY",
+        f"  Spent Today: Rs {today_total:.2f}",
+        f"  Selected Week: Rs {sel_w_total:.2f}",
+        f"  Previous Week ({last_w_start} to {last_w_end}): Rs {last_w_total:.2f}",
+        f"  Selected Month ({year:04d}-{month:02d}): Rs {month_total:.2f}",
+        "------------------------------------------------------------",
+        "SPENDING INSIGHTS (SELECTED MONTH)",
+        f"  Spent Mostly On: {top_item_label}",
+        f"  Most Expensive Single Item: {high_label}",
+        f"  Least Expensive Single Item: {low_label}",
+        f"  Highest Spending Day: {top_day_label}",
+        f"  Highest Spending Week: {top_week_summary}",
+        "------------------------------------------------------------",
+        "WEEK-BY-WEEK BREAKDOWN",
+    ]
+
+    if week_totals:
+        for label, tot in week_totals:
+            lines.append(f"  {label}: Rs {tot:.2f}")
+    else:
+        lines.append("  No expenses recorded in this month.")
+
+    lines.extend([
+        "------------------------------------------------------------",
+        "ALL EXPENSES IN SELECTED MONTH",
+    ])
+
+    if month_items:
+        for x in month_items:
+            d_part = (x["created_at"] or "")[:10]
+            lines.append(f"  {d_part} | {x['item']} | Rs {x['amount']:.2f}")
+    else:
+        lines.append("  No itemized expenses.")
+
+    pdf_bytes = build_simple_pdf(lines)
+    filename = f"expense-report-{year:04d}-{month:02d}.pdf"
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 if __name__ == "__main__":
     app.run(port=5000)
