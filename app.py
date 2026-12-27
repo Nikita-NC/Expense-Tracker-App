@@ -1,7 +1,10 @@
 import calendar
 import json
 import logging
+import os
 import sqlite3
+import pymysql
+import pymysql.cursors
 import time
 import csv
 import io
@@ -13,36 +16,66 @@ from flask import Flask, Response, g, request, send_file
 app = Flask(__name__)
 
 DB_PATH = "data/expenses.db"
-
+DB_HOST = os.environ.get("DB_HOST")
 
 def run(sql, values=()):
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
-    with con:
-        cur = con.execute(sql, values)
-        rows = [dict(r) for r in cur.fetchall()]
-    con.close()
-    return rows
-
+    if DB_HOST:
+        con = pymysql.connect(
+            host=DB_HOST,
+            user=os.environ.get("DB_USER", "admin"),
+            password=os.environ.get("DB_PASS", "ExpensePass123!"),
+            database=os.environ.get("DB_NAME", "expensedb"),
+            cursorclass=pymysql.cursors.DictCursor,
+            autocommit=True,
+        )
+        # Convert SQLite '?' placeholders to MySQL '%s' placeholders
+        mysql_sql = sql.replace("?", "%s")
+        try:
+            with con.cursor() as cur:
+                cur.execute(mysql_sql, values)
+                rows = cur.fetchall() if cur.description else []
+            return list(rows)
+        finally:
+            con.close()
+    else:
+        os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+        con = sqlite3.connect(DB_PATH)
+        con.row_factory = sqlite3.Row
+        with con:
+            cur = con.execute(sql, values)
+            rows = [dict(r) for r in cur.fetchall()]
+        con.close()
+        return rows
 
 def init_db():
-    run(
-        """
-        CREATE TABLE IF NOT EXISTS expenses (
-            id INTEGER PRIMARY KEY,
-            item TEXT NOT NULL,
-            amount REAL NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-        )
-        """
-    )
-    cols = {row["name"] for row in run("PRAGMA table_info(expenses)")}
-    if "created_at" not in cols:
-        run("ALTER TABLE expenses ADD COLUMN created_at TEXT")
+    if DB_HOST:
         run(
-            "UPDATE expenses SET created_at = datetime('now', 'localtime') WHERE created_at IS NULL"
+            """
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                item VARCHAR(255) NOT NULL,
+                amount DOUBLE NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
         )
-
+    else:
+        run(
+            """
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY,
+                item TEXT NOT NULL,
+                amount REAL NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            )
+            """
+        )
+        cols = {row["name"] for row in run("PRAGMA table_info(expenses)")}
+        if "created_at" not in cols:
+            run("ALTER TABLE expenses ADD COLUMN created_at TEXT")
+            run(
+                "UPDATE expenses SET created_at = datetime('now', 'localtime') WHERE created_at IS NULL"
+            )
 
 init_db()
 
